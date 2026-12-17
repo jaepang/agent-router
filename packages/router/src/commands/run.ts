@@ -29,6 +29,7 @@ import { readSharedActivity } from "../activity/activity-service.js";
 import type { CoordinatorClient } from "../activity/coordinator-client.js";
 import { cacheAffinityKey } from "../sessions/cache-affinity.js";
 import { remainingRatio } from "../policy/quota.js";
+import { resolveModelSelection } from "./model-selection.js";
 import type { EffortChangeRepository } from "../store/effort-change-repository.js";
 import { taskUnlocksTopTier } from "../live-effort/levels.js";
 import {
@@ -97,6 +98,10 @@ export interface RunOptions {
   noEnrich?: boolean;
   /** Create a Git worktree and launch the agent in it (`router run --worktree`). */
   worktree?: boolean;
+  /** Pin the run to this model (id or launch name), the only way to reach `explicitOnly` models. */
+  model?: string;
+  /** Restrict the run to this agent: codex, claude, claude-code, or cursor. */
+  agent?: string;
 }
 
 /** What `--worktree`, or a continued isolated session, does with the workspace. */
@@ -231,6 +236,16 @@ export async function executeRun(
     const output = `Session not found: ${options.previousSessionId}`;
     return { code: 2, output, json: { ok: false, error: output } };
   }
+  const selectionResult = resolveModelSelection(options, deps.models);
+  if (!selectionResult.ok) {
+    return {
+      code: 2,
+      output: selectionResult.error,
+      json: { ok: false, error: selectionResult.error },
+    };
+  }
+  const { pinned, agent: pinnedAgent } = selectionResult.selection;
+  const explicitSelection = pinned.length > 0;
   let gitRunner: GitRunner | undefined;
   const git = () => (gitRunner ??= deps.git ?? createGitRunner());
   const prepared = await prepareWorkspace(options, previous, deps, git);
@@ -289,7 +304,17 @@ export async function executeRun(
       exclusions.push({ accountId: account.id, reason: "unknown-usage" });
       continue;
     }
-    for (const model of deps.models.filter((item) => account.enabledModels.includes(item.id))) {
+    // A named model is used even when this account does not list it; everything else comes
+    // from the account's list, minus models reserved for an explicit request.
+    const accountModels = explicitSelection
+      ? pinned
+      : deps.models.filter(
+          (item) =>
+            account.enabledModels.includes(item.id) &&
+            (!pinnedAgent || item.agent === pinnedAgent) &&
+            !item.explicitOnly,
+        );
+    for (const model of accountModels) {
       if (account.agent !== model.agent) {
         exclusions.push({
           accountId: account.id,
@@ -321,6 +346,7 @@ export async function executeRun(
         estimatedCostRatio,
         now,
         usageMaxAgeMs: deps.usageMaxAgeMs,
+        explicitModel: explicitSelection,
       });
       if (result.eligible) {
         eligible.push({
@@ -351,6 +377,7 @@ export async function executeRun(
     enrichment,
     topTierUnlocked,
     client: deps.client,
+    explicitSelection,
     candidates: eligible.map((item) => ({
       opaqueId: item.opaqueId,
       agent: item.model.agent,
@@ -358,6 +385,8 @@ export async function executeRun(
       supportedEfforts: item.model.supportedEfforts,
       projectedRemainingRatio: item.projectedRemainingRatio,
       capabilities: item.model.capabilities,
+      ...(item.model.explicitOnly ? { explicitOnly: true } : {}),
+      ...(item.model.autoDefault ? { autoDefault: true } : {}),
     })),
     // A route whose launch failed must be re-ranked, never reused as sticky.
     previousRoute:
@@ -373,13 +402,6 @@ export async function executeRun(
     const output =
       "Task text looks like it contains a credential and was not sent. Remove the secret and retry.";
     return { code: 2, output, json: { ok: false, status: "unsafe-state" } };
-  }
-  if (decision.status === "ask-user") {
-    return {
-      code: 3,
-      output: `Low confidence. Choose: ${decision.options.join(" or ")}`,
-      json: { ok: false, options: decision.options },
-    };
   }
   if (decision.status !== "selected") {
     return {
@@ -423,6 +445,7 @@ export async function executeRun(
     selectedEffort: decision.effort,
     usageMaxAgeMs: deps.usageMaxAgeMs,
     now: revalidationNow,
+    explicitModel: explicitSelection,
   });
   if (!revalidated.ok) {
     return {
@@ -520,6 +543,9 @@ export async function executeRun(
             ? { sessionId: previous.id, phase: previous.phase, task: previous.task }
             : undefined,
           workspace: workspace ? { path: workspace.path, branch: workspace.branch } : undefined,
+          ...(explicitSelection && selected.model.explicitOnly
+            ? { explicitModel: selected.model.launchName }
+            : {}),
         }
       : undefined,
   );
@@ -770,6 +796,11 @@ export async function executeRun(
       ok: launch.ok,
       selected: selected.opaqueId,
       effort: decision.effort,
+      reason: decision.reason,
+      ...(explicitSelection ? { explicitModel: true } : {}),
+      ...(decision.autoResolvedAskUser
+        ? { autoResolvedAskUser: true, askUserOptions: decision.autoResolvedAskUser.options }
+        : {}),
       dryRun: options.dryRun,
       launchToken: launch.launchToken,
       paneId: launch.paneId,

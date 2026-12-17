@@ -153,18 +153,25 @@ The links follow whatever branch is checked out in this repo.
 ## Models
 
 Defined in `packages/router/config/models.json`. Add an ID to an account's `enabledModels` to
-use it.
+use it. Two catalog flags control cost:
+
+- `explicitOnly`: a high-cost model the router never picks on its own. It is routable only
+  when you name it with `--model` (see [Choosing a model](#choosing-a-model)). Automatic
+  ranking, low-confidence resolution, fallbacks, and session continuation all skip it.
+- `autoDefault`: the preferred automatic pick for its agent when the router has to choose
+  without a clear winner.
 
 | Model ID                  | Agent       | Starts as                                                        | Efforts                              | Quota pool |
 | ------------------------- | ----------- | ---------------------------------------------------------------- | ------------------------------------ | ---------- |
 | `cursor:grok-4.6`         | Cursor      | `agent --model cursor-grok-4.6-<effort>`                         | low, medium, high                    | spend      |
 | `cursor:grok-4.5`         | Cursor      | `agent --model cursor-grok-4.5-high`                             | high                                 | spend      |
 | `cursor:composer-2.5`     | Cursor      | `agent --model composer-2.5`                                     | none                                 | auto       |
-| `anthropic:claude-sonnet` | Claude Code | `claude --model sonnet --effort <effort>`                        | low, medium, high                    |            |
+| `anthropic:claude-sonnet` | Claude Code | `claude --model sonnet --effort <effort>` (default)              | low, medium, high                    |            |
 | `anthropic:claude-opus`   | Claude Code | `claude --model opus --effort <effort>`                          | low, medium, high, xhigh, max        |            |
+| `anthropic:claude-fable`  | Claude Code | `claude --model fable --effort <effort>` (explicit only)         | low, medium, high, xhigh, max        |            |
 | `openai:gpt-6-astra`      | Codex       | `codex --model gpt-6-astra -c model_reasoning_effort="<effort>"` | low, medium, high, xhigh, max, ultra |            |
 | `openai:gpt-5.6-sol`      | Codex       | `codex --model gpt-5.6-sol …`                                    | low, medium, high, ultra             |            |
-| `openai:gpt-5.6-terra`    | Codex       | `codex --model gpt-5.6-terra …`                                  | low, medium, high, ultra             |            |
+| `openai:gpt-5.6-terra`    | Codex       | `codex --model gpt-5.6-terra …` (default)                        | low, medium, high, ultra             |            |
 | `openai:gpt-5.6-luna`     | Codex       | `codex --model gpt-5.6-luna …`                                   | low, medium, high                    |            |
 | `openai:gpt-5.5`          | Codex       | `codex --model gpt-5.5 …`                                        | low, medium, high                    |            |
 | `openai:opencode`         | OpenCode    | `opencode --model openai`                                        | low, medium, high                    |            |
@@ -173,6 +180,31 @@ TypeSafe picks the effort from the model's list. `max` and `ultra` are only offe
 task you started the chain with (`router run` without `--session`) contains the word
 "ultra"; continued sessions inherit that, and a continued task cannot unlock them. Capability, cost, and latency numbers in `models.json` are
 estimates you can adjust.
+
+### Choosing a model
+
+`gpt-6-astra` and `claude-fable` use a lot of quota, so they are `explicitOnly`: `router run`
+never selects them for you, even if an account lists them in `enabledModels`. Name one to use it:
+
+```sh
+router run "<task>" --model gpt-6-astra      # id (openai:gpt-6-astra) or launch name; case-insensitive
+router run "<task>" --model fable            # works even if the account does not list it
+router run "<task>" --agent codex            # codex | claude (= claude-code) | cursor
+```
+
+- `--model` pins the run to that model. An unknown name, or one that does not belong to the
+  `--agent` you gave, fails with exit 2 before anything is launched. A named model still has to
+  pass the usual checks (an account of its agent, fresh quota, reserve floor); only the
+  `enabledModels` list is waived.
+- `--agent` limits automatic routing to one agent. `--agent cursor` keeps the Cursor policy:
+  Cursor is routable only while both Codex and Claude are out of weekly quota.
+- With no flags, the router picks among the non-explicit models. When TypeSafe is unsure
+  between two routes, the router resolves it instead of asking: it takes the `autoDefault`
+  model (Codex `gpt-5.6-terra`, Claude `sonnet`) if one of the two is, else the better-ranked
+  route. The result sets `autoResolvedAskUser: true` and `askUserOptions` in `--json`, and the
+  decision card's "Why" says so. Claude `opus` and Codex `luna` stay automatic candidates.
+- A continued session (`--session`) does not inherit an explicit-only model: pass `--model`
+  again to keep using it.
 
 ## Everyday use
 
@@ -207,12 +239,12 @@ research, and so on). It does not answer your question itself; the launched agen
 
 ### Exit codes
 
-| Code | Meaning                                                                 |
-| ---- | ----------------------------------------------------------------------- |
-| 0    | Route selected (and launched, unless `--dry-run`)                       |
-| 1    | Launch failed; the reason is printed and recorded in the session        |
-| 2    | No route: no eligible model, TypeSafe unavailable, or session not found |
-| 3    | Low confidence on a consequential task; choose one of the two routes    |
+| Code | Meaning                                                                   |
+| ---- | ------------------------------------------------------------------------- |
+| 0    | Route selected (and launched, unless `--dry-run`)                         |
+| 1    | Launch failed; the reason is printed and recorded in the session          |
+| 2    | No route: no eligible model, TypeSafe unavailable, or session not found   |
+| 3    | Not used (low confidence is resolved automatically; see Choosing a model) |
 
 ## Quota and usage
 
@@ -419,7 +451,7 @@ the previous session.
 ## Commands
 
 ```sh
-router run "<task>" [--dry-run] [--usage] [--no-enrich] [--session <id>] [--worktree] [--json]
+router run "<task>" [--dry-run] [--usage] [--no-enrich] [--session <id>] [--model <id|name>] [--agent <agent>] [--worktree] [--json]
 router effort --session <id> "<sub-step>" [signal flags] [--json]
 router effort <id> <level> [--json]
 router status [--usage]
@@ -428,7 +460,8 @@ router accounts
 router usage refresh [--source local-session|official-cli|browser] [--dry-run]
 ```
 
-`--json` prints machine-readable output for plugins, including `sessionId`, `agentName`, and
+`--json` prints machine-readable output for plugins, including `reason` (why this route),
+`explicitModel: true` when `--model` was used, `autoResolvedAskUser`, `sessionId`, `agentName`, and
 `paneId`, plus `workspace` for `--worktree` runs and continued isolated sessions. With live
 effort switching on, `router run --session --json` adds `continuation`: `{mode: "in-place",
 from, to, turnBreak}` (plus `dryRun: true` on a dry run) or `{mode: "new-pane", reason}`.

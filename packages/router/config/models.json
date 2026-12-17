@@ -67,7 +67,8 @@
         "research": 0.75
       },
       "relativeQuotaCost": 1,
-      "relativeLatency": 1
+      "relativeLatency": 1,
+      "autoDefault": true
     },
     {
       "id": "anthropic:claude-opus",
@@ -86,6 +87,23 @@
       "relativeLatency": 1.5
     },
     {
+      "id": "anthropic:claude-fable",
+      "provider": "anthropic",
+      "agent": "claude-code",
+      "launchName": "fable",
+      "supportedEfforts": ["low", "medium", "high", "xhigh", "max"],
+      "capabilities": {
+        "planning": 0.95,
+        "coding": 0.95,
+        "debugging": 0.95,
+        "creativity": 0.85,
+        "research": 0.9
+      },
+      "relativeQuotaCost": 5,
+      "relativeLatency": 2,
+      "explicitOnly": true
+    },
+    {
       "id": "openai:gpt-6-astra",
       "provider": "openai",
       "agent": "codex",
@@ -99,7 +117,8 @@
         "research": 0.9
       },
       "relativeQuotaCost": 3,
-      "relativeLatency": 1.5
+      "relativeLatency": 1.5,
+      "explicitOnly": true
     },
     {
       "id": "openai:gpt-5.6-sol",
@@ -131,7 +150,8 @@
         "research": 0.75
       },
       "relativeQuotaCost": 1,
-      "relativeLatency": 1
+      "relativeLatency": 1,
+      "autoDefault": true
     },
     {
       "id": "openai:gpt-5.6-luna",

@@ -7,6 +7,10 @@ export interface SemanticCandidate {
   modelId: string;
   supportedEfforts: readonly ReasoningEffort[];
   projectedRemainingRatio: number;
+  /** Routable only when the caller named the model; never an automatic pick. */
+  explicitOnly?: boolean;
+  /** Preferred automatic pick for its agent. */
+  autoDefault?: boolean;
   capabilities: {
     planning: number;
     coding: number;

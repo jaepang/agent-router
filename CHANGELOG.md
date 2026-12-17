@@ -11,6 +11,10 @@ and released under a single tag.
 
 ### Added
 
+- `router run --model <id|launchName>` and `--agent <codex|claude|claude-code|cursor>` pin a
+  run to a model or agent. Catalog flag `explicitOnly` marks high-cost models (`gpt-6-astra`,
+  new `claude-fable`) that are routable only through `--model`; `autoDefault` marks the
+  preferred automatic pick (`gpt-5.6-terra`, `sonnet`).
 - Live effort switching for Opus 5.5 and GPT 6 Astra, opt-in with `liveEffort.enabled`.
   `router run --session <id>` continues the next phase in the previous pane when TypeSafe
   picks the same account and model, changing the effort in place instead of opening a new
@@ -37,6 +41,8 @@ and released under a single tag.
 
 ### Changed
 
+- A low-confidence, high-consequence route is no longer handed back to the user (exit 3). The
+  router resolves it toward the `autoDefault` model and reports `autoResolvedAskUser`.
 - `max` and `ultra` are unlocked only by the word "ultra" in the root `router run` task,
   and the unlock is inherited by continued sessions. Previously any task, including a
   continued one an agent wrote, could unlock `ultra`; a next-phase task typed into the Herdr

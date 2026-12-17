@@ -184,7 +184,7 @@ describe("router run", () => {
     expect(client.calls).toEqual([]);
   });
 
-  it("presents the top two eligible routes when confidence is low and consequence is high", async () => {
+  it("resolves a low-confidence, high-consequence route itself instead of asking (no exit 3)", async () => {
     const codexPersonalOpaque = `${codexPersonal.id}:${codexModel.id}`;
     const sharedOpaque = `${shared.id}:${claudeModel.id}`;
     const result = await executeRun(
@@ -210,10 +210,14 @@ describe("router run", () => {
         now,
       },
     );
-    expect(result.code).toBe(3);
-    expect(result.output).toMatch(/Low confidence/);
-    expect(result.output).toContain(codexPersonalOpaque);
-    expect(result.output).toContain(sharedOpaque);
+    expect(result.code).toBe(0);
+    expect(result.output).toMatch(/auto-resolved/);
+    expect(result.json).toMatchObject({
+      ok: true,
+      selected: codexPersonalOpaque,
+      autoResolvedAskUser: true,
+      askUserOptions: [codexPersonalOpaque, sharedOpaque],
+    });
   });
 
   it("prevents a duplicate pane split on retry with the same launch token", async () => {

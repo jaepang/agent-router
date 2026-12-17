@@ -31,6 +31,14 @@ export const ModelProfileSchema = z.object({
   relativeLatency: z.number().positive(),
   // The provider quota pool this model draws from; matches UsageWindow.pool.
   quotaPool: z.string().min(1).optional(),
+  /**
+   * High-cost model that is never an automatic candidate: it is routable only when the
+   * caller names it (`router run --model`). Automatic ranking, ask-user resolution,
+   * fallbacks, and session continuation all skip it.
+   */
+  explicitOnly: z.boolean().optional(),
+  /** The preferred automatic pick for its agent when the router must choose without a clear winner. */
+  autoDefault: z.boolean().optional(),
 });
 
 export type ReasoningEffort = z.infer<typeof ReasoningEffortSchema>;

@@ -1,3 +1,4 @@
+import { autoCandidates, pickAutoDefault } from "./auto-default.js";
 import type { SemanticCandidate } from "./candidate.js";
 import type { ReasoningEffort } from "../domain/model-profile.js";
 import type { WorkflowPhase } from "../domain/session.js";
@@ -9,7 +10,7 @@ export function deterministicFallback(input: {
   if (input.family !== "routine-transformation" && input.family !== "metadata") {
     return undefined;
   }
-  const candidate = input.candidates[0];
+  const candidate = pickAutoDefault(autoCandidates(input.candidates));
   if (!candidate) {
     return undefined;
   }
