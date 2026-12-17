@@ -10,7 +10,6 @@ import {
   type SessionWorkspace,
 } from "../domain/session.js";
 import type { SessionRepository } from "../store/session-repository.js";
-import { resolveModelSelection } from "./model-selection.js";
 import { evaluateEligibility } from "../policy/eligibility.js";
 import { revalidateDecision } from "../policy/revalidate.js";
 import { decideRoute } from "../semantic/decision-engine.js";
@@ -30,6 +29,7 @@ import { readSharedActivity } from "../activity/activity-service.js";
 import type { CoordinatorClient } from "../activity/coordinator-client.js";
 import { cacheAffinityKey } from "../sessions/cache-affinity.js";
 import { remainingRatio } from "../policy/quota.js";
+import { resolveModelSelection } from "./model-selection.js";
 import type { EffortChangeRepository } from "../store/effort-change-repository.js";
 import { taskUnlocksTopTier } from "../live-effort/levels.js";
 import {
@@ -543,6 +543,9 @@ export async function executeRun(
             ? { sessionId: previous.id, phase: previous.phase, task: previous.task }
             : undefined,
           workspace: workspace ? { path: workspace.path, branch: workspace.branch } : undefined,
+          ...(explicitSelection && selected.model.explicitOnly
+            ? { explicitModel: selected.model.launchName }
+            : {}),
         }
       : undefined,
   );

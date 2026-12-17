@@ -1,3 +1,6 @@
+import { mkdtempSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { createProgram } from "../../src/cli.js";
 import { loadModelCatalog } from "../../src/catalog/model-catalog.js";
@@ -6,6 +9,10 @@ import { resolveModelSelection } from "../../src/commands/model-selection.js";
 import { AccountSchema } from "../../src/domain/account.js";
 import { decideRoute } from "../../src/semantic/decision-engine.js";
 import { deterministicFallback } from "../../src/semantic/fallback.js";
+import { buildHandoff, formatHandoffPrompt } from "../../src/handoff/handoff-builder.js";
+import { createHerdrClient } from "../../src/launch/herdr-client.js";
+import { openDatabase } from "../../src/store/database.js";
+import { SessionRepository } from "../../src/store/session-repository.js";
 import {
   fakeTypeSafe,
   now,
@@ -231,6 +238,7 @@ describe("--model and --agent", () => {
       explicitModel: true,
     });
     expect(result.output).toContain("fable");
+    expect((result.json as { reason: string }).reason).toContain("TypeSafe selected");
   });
 
   it("routes astra when named, and pins to terra by launch name", async () => {
@@ -246,6 +254,21 @@ describe("--model and --agent", () => {
   it("does not bypass the account agent: a model with no matching account is not routed", async () => {
     const result = await run({ model: "fable" }, deps({ accounts: [codexAccount] }));
     expect(result.code).toBe(75);
+  });
+
+  it("waives enabledModels only for explicit-only models: --model opus still needs the account to list it", async () => {
+    const noOpus = AccountSchema.parse({
+      ...claudeAccount,
+      enabledModels: ["anthropic:claude-sonnet"],
+    });
+    const result = await run(
+      { model: "opus" },
+      deps({ accounts: [noOpus], usage: { [noOpus.id]: usageFor(noOpus.id, 0.9) } }),
+    );
+    expect(result.code).toBe(75);
+    expect(result.output).toContain("model-not-enabled");
+    const listed = await run({ model: "opus" });
+    expect(listed.json).toMatchObject({ selected: `${claudeAccount.id}:anthropic:claude-opus` });
   });
 
   it("fails clearly for an unknown model and launches nothing", async () => {
@@ -345,5 +368,61 @@ describe("router run CLI flags", () => {
       expect.objectContaining({ model: "fable", agent: "claude" }),
       expect.anything(),
     );
+  });
+});
+
+describe("--session with --model", () => {
+  function setup() {
+    const home = mkdtempSync(path.join(os.tmpdir(), "router-pin-"));
+    const sessions = new SessionRepository(openDatabase({ home }));
+    const calls: string[][] = [];
+    const herdr = createHerdrClient(async (argv) => {
+      calls.push([...argv]);
+      return { ok: true, code: 0, stdout: "pane_abc\n", stderr: "" };
+    });
+    return { sessions, calls, herdr };
+  }
+  const go = (ctx: ReturnType<typeof setup>, options: Parameters<typeof executeRun>[1]) =>
+    executeRun(
+      "Implement the approved plan.",
+      options,
+      deps({ sessions: ctx.sessions, herdr: ctx.herdr, env: { HERDR_ENV: "1" } }),
+    );
+
+  it("does not carry an explicit-only model into the next phase unless --model is repeated", async () => {
+    const ctx = setup();
+    const first = await go(ctx, { dryRun: false, model: "fable" });
+    const id = (first.json as { sessionId: string }).sessionId;
+    expect(first.json).toMatchObject({ selected: expect.stringContaining("fable") });
+    // The handoff tells the agent to name the model again.
+    expect(ctx.calls.flat().join("\n")).toContain("--model fable");
+
+    const plain = await go(ctx, { dryRun: true, previousSessionId: id });
+    expect((plain.json as { selected: string }).selected).not.toContain("fable");
+    const again = await go(ctx, { dryRun: true, previousSessionId: id, model: "fable" });
+    expect(again.json).toMatchObject({ selected: expect.stringContaining("fable") });
+  });
+
+  it("adds no --model hint to a run on an automatic model", async () => {
+    const ctx = setup();
+    await go(ctx, { dryRun: false });
+    expect(ctx.calls.flat().join("\n")).not.toContain("--model ");
+  });
+});
+
+describe("handoff prompt", () => {
+  const handoff = buildHandoff({
+    task: "t",
+    constraints: [],
+    currentPhase: "implementation",
+    relevantFiles: [],
+    completedChecks: [],
+    remainingAcceptanceCriteria: [],
+  });
+  it("mentions --model only for an explicit-only run", () => {
+    expect(
+      formatHandoffPrompt(handoff, { sessionId: "s1", explicitModel: "gpt-6-astra" }),
+    ).toContain("--model gpt-6-astra");
+    expect(formatHandoffPrompt(handoff, { sessionId: "s1" })).not.toContain("--model");
   });
 });

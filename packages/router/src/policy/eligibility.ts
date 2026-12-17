@@ -26,7 +26,7 @@ export interface EligibilityInput {
   estimatedCostRatio: number;
   now: Date;
   usageMaxAgeMs?: number;
-  /** The caller named this model, so it need not be in the account's `enabledModels`. */
+  /** The caller named this model. Waives `enabledModels` only for `explicitOnly` models. */
   explicitModel?: boolean;
 }
 
@@ -40,7 +40,10 @@ export function evaluateEligibility(input: EligibilityInput): EligibilityResult 
   if (!input.account.enabled) {
     return { eligible: false, reason: "account-disabled" };
   }
-  if (!input.explicitModel && !input.account.enabledModels.includes(input.model.id)) {
+  if (
+    !(input.explicitModel && input.model.explicitOnly) &&
+    !input.account.enabledModels.includes(input.model.id)
+  ) {
     return { eligible: false, reason: "model-not-enabled" };
   }
   const personal = input.account.ownership === "personal";

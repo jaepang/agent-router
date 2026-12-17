@@ -35,6 +35,8 @@ export interface HandoffRouterContext {
   previous?: { sessionId: string; phase: string; task: string };
   /** The isolated worktree the agent was started in, for `router run --worktree`. */
   workspace?: { path: string; branch: string };
+  /** Launch name of an `explicitOnly` model this run was pinned to with `--model`. */
+  explicitModel?: string;
 }
 
 /** The handoff as a plain-text prompt for an interactive agent; empty sections are omitted. */
@@ -77,6 +79,15 @@ export function formatHandoffPrompt(handoff: Handoff, router?: HandoffRouterCont
           "Do not start another agent for the same phase.",
       ),
     );
+    if (router.explicitModel) {
+      tail.push(
+        redactCollectorText(
+          `This phase runs on ${router.explicitModel}, which the router uses only when named. ` +
+            `The next phase does not inherit it: add \`--model ${router.explicitModel}\` to ` +
+            "`router run --session` to keep using it; without it the router picks a default model.",
+        ),
+      );
+    }
   }
   return tail.length > 0 ? `${body}\n${tail.join("\n")}` : body;
 }
