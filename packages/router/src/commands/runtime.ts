@@ -233,8 +233,13 @@ export async function createDefaultRunDeps(
     sessions: overrides.sessions ?? new SessionRepository(db),
     reservations: new ReservationService(Date.now, new ReservationRepository(db)),
     accounts: config.accounts,
-    models: catalog.models.filter((model) =>
-      config.accounts.some((account) => account.enabledModels.includes(model.id)),
+    // Explicit-only models stay in the list so `--model` can name them; the run skips them
+    // for automatic routing, and only for accounts of their own agent.
+    models: catalog.models.filter(
+      (model) =>
+        config.accounts.some((account) => account.enabledModels.includes(model.id)) ||
+        (model.explicitOnly === true &&
+          config.accounts.some((account) => account.agent === model.agent)),
     ),
     usage,
     client,

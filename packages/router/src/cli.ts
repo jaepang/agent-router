@@ -119,6 +119,11 @@ export function createProgram(options: CliOptions = {}): Command & { exitCode?: 
     .option("--usage", "Also run official CLI/API and browser quota collectors (slower)", false)
     .option("--no-enrich", "Skip pull request size resolution")
     .option(
+      "--model <model>",
+      "Pin the run to one model (id or launch name, e.g. gpt-5.6-terra, sonnet, fable); the only way to use high-cost models",
+    )
+    .option("--agent <agent>", "Restrict the run to codex, claude (claude-code), or cursor")
+    .option(
       "--worktree",
       "Launch in a new Git worktree and branch from the committed HEAD (needs a clean checkout)",
       false,
@@ -133,6 +138,8 @@ export function createProgram(options: CliOptions = {}): Command & { exitCode?: 
           session?: string;
           enrich?: boolean;
           worktree?: boolean;
+          model?: string;
+          agent?: string;
         },
       ) => {
         try {
@@ -147,6 +154,8 @@ export function createProgram(options: CliOptions = {}): Command & { exitCode?: 
                   }
                 : { dryRun: Boolean(flags.dryRun), noEnrich: flags.enrich === false }),
               ...(flags.worktree ? { worktree: true } : {}),
+              ...(flags.model !== undefined ? { model: flags.model } : {}),
+              ...(flags.agent !== undefined ? { agent: flags.agent } : {}),
             },
             options.runDeps ??
               (await (options.createRunDeps ?? createDefaultRunDeps)(env, {

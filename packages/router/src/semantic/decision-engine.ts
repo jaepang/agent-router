@@ -6,6 +6,7 @@ import type { SemanticCandidate } from "./candidate.js";
 import { cacheValueQuestion } from "./cache-assessor.js";
 import { effortQuestion } from "./effort-selector.js";
 import { isTopTier } from "../live-effort/levels.js";
+import { autoCandidates } from "./auto-default.js";
 import { deterministicFallback } from "./fallback.js";
 import { phaseQuestion } from "./phase-classifier.js";
 import { routeQuestion } from "./route-ranker.js";
@@ -19,6 +20,11 @@ export type { SemanticCandidate } from "./candidate.js";
 export interface DecideRouteInput {
   task: string;
   candidates: SemanticCandidate[];
+  /**
+   * The caller named the model (`--model`), so `explicitOnly` candidates stay in play.
+   * Without it they are dropped here, whatever the caller passed.
+   */
+  explicitSelection?: boolean;
   topTierUnlocked: boolean;
   client: TypeSafePort;
   previousRoute?: {
@@ -40,13 +46,9 @@ export type RouteDecisionResult =
       confidence: number;
       reason: string;
       sticky: boolean;
+      /** Confidence was low and the router chose instead of asking; `options` were the top two. */
+      autoResolvedAskUser?: { options: string[] };
       trace?: { fallbackUsed: boolean };
-    }
-  | {
-      status: "ask-user";
-      options: string[];
-      family: string;
-      phase: WorkflowPhase;
     }
   | { status: "invalid-choice" }
   | { status: "no-candidates" }
@@ -71,7 +73,13 @@ export function applyConfidencePolicy(input: {
   return { action: "use-default", option: option ?? input.choice };
 }
 
-export async function decideRoute(input: DecideRouteInput): Promise<RouteDecisionResult> {
+export async function decideRoute(request: DecideRouteInput): Promise<RouteDecisionResult> {
+  // High-cost models are routable only on an explicit request; this is the last line of
+  // defence for every path below (ranking, ask-user, fallback, sticky reuse).
+  const input = {
+    ...request,
+    candidates: request.explicitSelection ? request.candidates : autoCandidates(request.candidates),
+  };
   if (input.candidates.length === 0) {
     return { status: "no-candidates" };
   }
@@ -186,16 +194,23 @@ export async function decideRoute(input: DecideRouteInput): Promise<RouteDecisio
     probabilities: route.probabilities as Record<string, number>,
     eligibleIds,
   });
-  if (confidenceDecision.action === "ask-user") {
-    return { status: "ask-user", options: confidenceDecision.options, family, phase };
-  }
-
-  const selected = input.candidates.find(
-    (candidate) => candidate.opaqueId === confidenceDecision.option,
-  );
+  // A low-confidence, high-consequence call is resolved here, never handed back to the user:
+  // prefer an `autoDefault` model among the top two, else keep the better-ranked one.
+  const askedOptions =
+    confidenceDecision.action === "ask-user" ? confidenceDecision.options : undefined;
+  const optionCandidates = askedOptions
+    ? askedOptions.flatMap((id) => input.candidates.filter((c) => c.opaqueId === id))
+    : [];
+  const resolvedId = askedOptions
+    ? (optionCandidates.find((candidate) => candidate.autoDefault)?.opaqueId ?? askedOptions[0])
+    : confidenceDecision.action === "use-default"
+      ? confidenceDecision.option
+      : undefined;
+  const selected = input.candidates.find((candidate) => candidate.opaqueId === resolvedId);
   if (!selected) {
     return { status: "invalid-choice" };
   }
+  const autoResolvedAskUser = askedOptions ? { options: askedOptions } : undefined;
   let effortResponse;
   try {
     effortResponse = await input.client.systemOne({
@@ -221,8 +236,9 @@ export async function decideRoute(input: DecideRouteInput): Promise<RouteDecisio
       phase,
       family,
       confidence: route.confidence,
-      reason: `TypeSafe selected ${selected.opaqueId}; default effort used after effort selection failed`,
+      reason: `${selectionReason(selected.opaqueId, route.confidence, askedOptions)}; default effort used after effort selection failed`,
       sticky: false,
+      ...(autoResolvedAskUser ? { autoResolvedAskUser } : {}),
       trace: { fallbackUsed: true },
     };
   }
@@ -237,9 +253,16 @@ export async function decideRoute(input: DecideRouteInput): Promise<RouteDecisio
     phase,
     family,
     confidence: route.confidence,
-    reason: `TypeSafe selected ${selected.opaqueId} for ${family} in phase ${phase}`,
+    reason: `${selectionReason(selected.opaqueId, route.confidence, askedOptions)} for ${family} in phase ${phase}`,
     sticky: false,
+    ...(autoResolvedAskUser ? { autoResolvedAskUser } : {}),
   };
+}
+
+function selectionReason(opaqueId: string, confidence: number, askedOptions?: string[]): string {
+  return askedOptions
+    ? `Low confidence (${confidence.toFixed(2)}) between ${askedOptions.join(" and ")}; auto-resolved to ${opaqueId} (default model preferred)`
+    : `TypeSafe selected ${opaqueId}`;
 }
 
 export type { SystemOneRequest };

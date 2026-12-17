@@ -42,7 +42,7 @@ commands→collectors 21, commands→launch 16, commands→store 16, reservation
 `commands/` is the hub: policy and semantic are called side by side from it (0 direct edges between
 them), and collectors never touch the store directly (commands/cli persist their output).
 
-Pipeline: load config → enrich task refs → collect quota → deterministic policy filter (enabled models, quota, 40% shared reserve) → TypeSafe ranks + picks effort → reserve capacity → build handoff → launch in Herdr → audit.
+Pipeline: load config → enrich task refs → collect quota → deterministic policy filter (enabled models minus `explicitOnly` unless `--model` names one, quota, 40% shared reserve) → TypeSafe ranks + picks effort (low confidence is auto-resolved toward the `autoDefault` model, never asked) → reserve capacity → build handoff → launch in Herdr → audit.
 
 ## Module index (`packages/router/src`)
 

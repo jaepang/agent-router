@@ -15,7 +15,7 @@ import {
 } from "../cli/fixtures.js";
 
 describe("failure and confidence paths", () => {
-  it("asks the user when a consequential route is low confidence", async () => {
+  it("resolves a consequential low-confidence route without asking", async () => {
     const codexPersonalOpaque = `${codexPersonal.id}:${codexModel.id}`;
     const sharedOpaque = `${shared.id}:${claudeModel.id}`;
     const result = await executeRun(
@@ -40,8 +40,9 @@ describe("failure and confidence paths", () => {
         now,
       },
     );
-    expect(result.code).toBe(3);
+    expect(result.code).toBe(0);
     expect(result.output).toMatch(/Low confidence/);
+    expect(result.json).toMatchObject({ autoResolvedAskUser: true });
   });
 
   it("keeps unknown collector failure as unknown usage", async () => {
